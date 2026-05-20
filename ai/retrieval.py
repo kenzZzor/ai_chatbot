@@ -15,6 +15,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_FILE = BASE_DIR / "data" / "company_info.txt"
 INDEX_FILE = BASE_DIR / "data" / "vector_store.json"
 SPLITTER_VERSION = 2
+_index_cache: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,8 @@ def split_into_chunks(text: str, max_chars: int | None = None, overlap: int = 25
 
 
 def build_index(force: bool = False) -> None:
+    global _index_cache
+
     source_text = DATA_FILE.read_text(encoding="utf-8")
     source_hash = _sha256(source_text)
 
@@ -66,6 +69,7 @@ def build_index(force: bool = False) -> None:
             and existing.get("embedding_model") == get_embedding_model()
             and existing.get("splitter_version") == SPLITTER_VERSION
         ):
+            _index_cache = existing
             return
 
     chunks = split_into_chunks(source_text)
@@ -75,29 +79,27 @@ def build_index(force: bool = False) -> None:
             f"Embedding count mismatch: got {len(embeddings)} vectors for {len(chunks)} chunks."
         )
 
+    index = {
+        "source_file": str(DATA_FILE.relative_to(BASE_DIR)),
+        "source_hash": source_hash,
+        "embedding_provider": "gemini",
+        "embedding_model": get_embedding_model(),
+        "splitter_version": SPLITTER_VERSION,
+        "chunks": [
+            {"text": chunk, "embedding": embedding}
+            for chunk, embedding in zip(chunks, embeddings, strict=True)
+        ],
+    }
+
     INDEX_FILE.write_text(
-        json.dumps(
-            {
-                "source_file": str(DATA_FILE.relative_to(BASE_DIR)),
-                "source_hash": source_hash,
-                "embedding_provider": "gemini",
-                "embedding_model": get_embedding_model(),
-                "splitter_version": SPLITTER_VERSION,
-                "chunks": [
-                    {"text": chunk, "embedding": embedding}
-                    for chunk, embedding in zip(chunks, embeddings, strict=True)
-                ],
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
+        json.dumps(index, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    _index_cache = index
 
 
 def retrieve(question: str, top_k: int = 3, min_score: float = 0.2) -> list[SearchResult]:
-    build_index()
-    index = _read_index()
+    index = _get_cached_index()
     query_vector = embed_query(question)
 
     results = [
@@ -113,6 +115,16 @@ def retrieve(question: str, top_k: int = 3, min_score: float = 0.2) -> list[Sear
 
 def _read_index() -> dict[str, Any]:
     return json.loads(INDEX_FILE.read_text(encoding="utf-8"))
+
+
+def _get_cached_index() -> dict[str, Any]:
+    global _index_cache
+
+    if _index_cache is None:
+        build_index()
+    if _index_cache is None:
+        _index_cache = _read_index()
+    return _index_cache
 
 
 def _sha256(text: str) -> str:

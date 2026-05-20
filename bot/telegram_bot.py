@@ -7,6 +7,7 @@ import config  # noqa: F401
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message
+from google.genai import errors
 
 from ai.llm import answer_question
 from ingest.startup import refresh_knowledge_base_from_env
@@ -24,6 +25,12 @@ async def start(message: Message) -> None:
 async def handle_text(message: Message) -> None:
     try:
         answer, _ = answer_question(message.text or "")
+    except errors.APIError as exc:
+        print(f"Failed to process message: {exc}")
+        if exc.code == 429 or 500 <= exc.code < 600:
+            answer = "Gemini сейчас перегружен или временно недоступен. Повторите вопрос через минуту."
+        else:
+            answer = "Не получилось обработать вопрос. Проверьте терминал с ботом и настройки API."
     except Exception as exc:
         print(f"Failed to process message: {exc}")
         answer = "Не получилось обработать вопрос. Проверьте терминал с ботом и настройки API."
