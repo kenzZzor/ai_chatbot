@@ -1,0 +1,8 @@
+aiogram>=3.6.0
+beautifulsoup4>=4.12.3
+fastapi>=0.110.0
+google-genai>=2.4.0
+httpx>=0.28.0
+pydantic>=2.7.0
+python-dotenv>=1.0.1
+uvicorn[standard]>=0.29.0
