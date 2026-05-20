@@ -1,6 +1,9 @@
 # Company RAG Chatbot
 
-Минимальный MVP для схемы:
+Минус данной реализации ограничение чанков у google в размере 100.
+Но можно через LLM Studio по идее развернуть свою модельку, будет она немного слабее, но оно зависит от железа на котором запускается. 
+
+Минимальный MVP схемы:
 
 ```text
 вопрос -> поиск по базе знаний компании -> Gemini -> ответ
@@ -8,7 +11,7 @@
 
 Модель не обучается. Текст компании лежит в `data/company_info.txt`, а embedding-индекс автоматически сохраняется в `data/vector_store.json`.
 
-Базу знаний можно заполнить вручную или собрать с HTML-страниц сайта компании.
+Заполняется база знаний автоматический при запуске проекта 
 
 ## Установка
 
@@ -38,6 +41,8 @@ COMPANY_KB_MAX_CHUNKS=90
 
 ```bash
 python main.py
+
+python -m bot.telegram_bot   
 ```
 
 ## Сбор базы знаний с сайта
@@ -45,7 +50,7 @@ python main.py
 Автоматически при старте:
 
 ```bash
-COMPANY_WEBSITE_URL=https://example.com
+COMPANY_WEBSITE_URL
 ```
 
 И затем обычный запуск:
@@ -57,7 +62,7 @@ python main.py
 Или вручную одной командой:
 
 ```bash
-python -m ingest.website https://example.com --max-pages 20
+python -m ingest.website https://example.com --max-pages 20 (20-из за ограничений google в 100 чанков)
 ```
 
 Что делает команда:
@@ -92,10 +97,6 @@ python -m bot.telegram_bot
 ```
 
 ## Как обновить знания
-
-Вариант 1: измените `data/company_info.txt` вручную.
-
-Вариант 2: пересоберите его с сайта:
 
 ```bash
 python -m ingest.website https://example.com --max-pages 20
