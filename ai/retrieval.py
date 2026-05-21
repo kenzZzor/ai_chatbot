@@ -1,21 +1,13 @@
 from __future__ import annotations
 
-import hashlib
-import json
-import math
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-
-from ai.embeddings import embed_query, embed_texts, get_embedding_model
 
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_FILE = BASE_DIR / "data" / "company_info.txt"
-INDEX_FILE = BASE_DIR / "data" / "vector_store.json"
 SPLITTER_VERSION = 2
-_index_cache: dict[str, Any] | None = None
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 @dataclass(frozen=True)
@@ -56,79 +48,69 @@ def split_into_chunks(text: str, max_chars: int | None = None, overlap: int = 25
 
 
 def build_index(force: bool = False) -> None:
-    global _index_cache
-
-    source_text = DATA_FILE.read_text(encoding="utf-8")
-    source_hash = _sha256(source_text)
-
-    if not force and INDEX_FILE.exists():
-        existing = _read_index()
-        if (
-            existing.get("source_hash") == source_hash
-            and existing.get("embedding_provider") == "gemini"
-            and existing.get("embedding_model") == get_embedding_model()
-            and existing.get("splitter_version") == SPLITTER_VERSION
-        ):
-            _index_cache = existing
-            return
-
-    chunks = split_into_chunks(source_text)
-    embeddings = embed_texts(chunks)
-    if len(embeddings) != len(chunks):
-        raise RuntimeError(
-            f"Embedding count mismatch: got {len(embeddings)} vectors for {len(chunks)} chunks."
-        )
-
-    index = {
-        "source_file": str(DATA_FILE.relative_to(BASE_DIR)),
-        "source_hash": source_hash,
-        "embedding_provider": "gemini",
-        "embedding_model": get_embedding_model(),
-        "splitter_version": SPLITTER_VERSION,
-        "chunks": [
-            {"text": chunk, "embedding": embedding}
-            for chunk, embedding in zip(chunks, embeddings, strict=True)
-        ],
-    }
-
-    INDEX_FILE.write_text(
-        json.dumps(index, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+    raise RuntimeError(
+        "File-based vector index was removed. Run database migrations and ingest data into PostgreSQL."
     )
-    _index_cache = index
 
 
 def retrieve(question: str, top_k: int = 3, min_score: float = 0.2) -> list[SearchResult]:
-    index = _get_cached_index()
-    query_vector = embed_query(question)
+    database_error: Exception | None = None
 
-    results = [
-        SearchResult(
-            text=item["text"],
-            score=_cosine_similarity(query_vector, item["embedding"]),
-        )
-        for item in index["chunks"]
-    ]
-    results.sort(key=lambda item: item.score, reverse=True)
-    return [item for item in results[:top_k] if item.score >= min_score]
+    try:
+        from ai.db_retrieval import retrieve_from_database
+        from db.session import is_database_configured
 
+        if is_database_configured():
+            return retrieve_from_database(question=question, top_k=top_k, min_score=min_score)
+    except Exception as exc:
+        database_error = exc
+        print(f"Database retrieval failed, trying local text knowledge base fallback: {exc}")
 
-def _read_index() -> dict[str, Any]:
-    return json.loads(INDEX_FILE.read_text(encoding="utf-8"))
+    file_results = retrieve_from_text_file(question=question, top_k=top_k)
+    if file_results:
+        return file_results
 
+    if database_error is not None:
+        raise RuntimeError(f"Database retrieval failed: {database_error}") from database_error
 
-def _get_cached_index() -> dict[str, Any]:
-    global _index_cache
-
-    if _index_cache is None:
-        build_index()
-    if _index_cache is None:
-        _index_cache = _read_index()
-    return _index_cache
+    print("Knowledge base is not configured: DATABASE_URL is empty and local text file was not found.")
+    return []
 
 
-def _sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def retrieve_from_text_file(question: str, top_k: int = 3) -> list[SearchResult]:
+    path = Path(os.getenv("COMPANY_INFO_FILE", "data/company_info.txt"))
+    if not path.is_absolute():
+        path = BASE_DIR / path
+    if not path.exists() or not path.is_file():
+        return []
+
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        return []
+
+    query_terms = _tokenize_for_text_search(question)
+    if not query_terms:
+        return []
+
+    scored: list[SearchResult] = []
+    for chunk in split_into_chunks(text):
+        chunk_terms = set(_tokenize_for_text_search(chunk))
+        if not chunk_terms:
+            continue
+
+        matched_terms = set(query_terms) & chunk_terms
+        if not matched_terms:
+            continue
+
+        score = len(matched_terms) / max(len(set(query_terms)), 1)
+        scored.append(SearchResult(text=chunk, score=score))
+
+    scored.sort(key=lambda item: item.score, reverse=True)
+    return scored[:top_k]
+
+
+def _tokenize_for_text_search(text: str) -> list[str]:
+    return [token for token in re.findall(r"[0-9a-zа-яё]+", text.lower()) if len(token) >= 3]
 
 
 def _normalize_text_block(text: str) -> str:
@@ -148,12 +130,3 @@ def _split_long_text(text: str, max_chars: int, overlap: int) -> list[str]:
         start = max(end - overlap, start + 1)
 
     return chunks
-
-
-def _cosine_similarity(left: list[float], right: list[float]) -> float:
-    dot = sum(a * b for a, b in zip(left, right, strict=True))
-    left_norm = math.sqrt(sum(a * a for a in left))
-    right_norm = math.sqrt(sum(b * b for b in right))
-    if left_norm == 0 or right_norm == 0:
-        return 0.0
-    return dot / (left_norm * right_norm)

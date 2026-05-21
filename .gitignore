@@ -1,5 +1,52 @@
+# Secrets / local config
 .env
+.env.*
+!.env.example
+.envrc
+
+# Python
 .venv/
+venv/
+env/
 __pycache__/
-*.pyc
-data/vector_store.json
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyright/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.ipynb_checkpoints/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+pip-wheel-metadata/
+
+# Runtime / logs
+*.log
+logs/
+tmp/
+temp/
+celerybeat-schedule
+celerybeat.pid
+
+# Local data and generated indexes
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Containers
+postgres_data/
+.container-data/
